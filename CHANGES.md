@@ -1549,6 +1549,68 @@ This is a record of every edit to the scripts, for the project's AI-use disclosu
 - Read-only bash script: the queue; jobs since yesterday; per job ID (default 2027364 and 2027365; others as arguments) the task states, tasks that didn't complete, peak memory, and log tails (for an array, the last line of each task's log and the tails of up to 3 logs that mention an error); logs from the last 2 days that mention an error; bootstrap chunk files (20 per scheme); the output files with time and size; the holdout-use log; the tails of the newest combine and Wald logs.
 - **Tested** with fake `squeue`/`sacct` and fake logs and chunk files: it reported the failed and out-of-memory tasks, the error log, 3 of 20 chunks, and the missing outputs. Needs GNU `date` (FarmShare has it; the Mac doesn't).
 
+### 117. New script: `r/02-c_data_checks_referrals.R` (who the referred judges are, and what referrals are for)
+- **Why** (Josh, 29 Nov 2026): `any_referral` is only "the PACER header lists a referred judge" (SCALES PACER-tools `parse_pacer.py`: the "Referred to:" line), with no date or purpose. Josh's choices: sample from the OLS cases (training, ended in court, run 4), simple random; title + FJC directory for the judge type (not 01's magistrate list, which is learned from the referral lists); a narrow search with a wider one only where the narrow one finds nothing, never a bare mention of "magistrate"; rules on FarmShare plus a redacted sample for review.
+- 10,000 cases with a referral (hash order). (1) Each referred name: magistrate / bankruptcy (title), district judge (title or an Article III surname of the court in the FJC directory), unidentified; and whether it is the assigned judge. (2) Docket entries: tier 1 "refer..." within 100 characters of judge / magistrate / MJ, 636(b), "order of reference"; tier 2 (cases with no tier-1 entry) "refer..." alone, designation, "for all pretrial matters", settlement conference, report and recommendation, 636(c), consent, "for all purposes"; tier 3 none. "Referred to as" and similar removed first. Categories (multi-label, with a primary in a fixed order): ended, whole case, all pretrial, dispositive, case type (Social Security, habeas, prisoner, IFP), discovery, settlement, other motion, case referred (no purpose), unclear. Per case: the first referral entry's category and days from filing; duration by that category.
+- Review sample: 400 tier-1 and 100 tier-2 entries, with judge names (this case's, every referred judge of the court in the sample, the court's FJC surnames), party names, attorney names in parentheses, emails, phone numbers and case numbers replaced; case IDs replaced by a review ID (key kept on FarmShare). Outputs `checks/referrals_*.csv`; `referrals_entries.rds` and `referrals_review_key.rds` stay on FarmShare.
+- **Tested** on 600 synthetic cases with planted referred judges (magistrate, a real district-judge surname, unidentified, bankruptcy, two names) and planted entries for each category, tier-2-only wording, "hereinafter referred to as", and a bare "before Magistrate Judge" minute entry: every type, tier and first category was recovered (the bare mention and "referred to as" gave tier 3); the 9 planted "ended" entries were found; no planted judge, party, attorney name, phone, email or case number was left in the review sample. Cases not ended in court were never sampled.
+
+### 118. New script: `r/02-d_data_checks_no_referral.R` (magistrates on the docket of cases without a referral), and `r/referral_helpers.R`
+- **Why** (Josh, 29 Nov 2026): how often a magistrate shows up on the docket when the header lists no referral (`any_referral` FALSE).
+- 10,000 random cases from the OLS sample (training, ended in court) with no referral. Per case: an entry with the word "magistrate"; MJ / USMJ / M.J. (apart, since "MJ" can be other things); 02-c's tier-1 referral wording; the assigned judge is a magistrate (consent cases). Kinds of mention: consent / declination forms and 636(c), a magistrate assigned or paired at filing, a proceeding before the magistrate, an order signed by the magistrate, a report and recommendation, settlement, discovery, objections / appeals of a magistrate's ruling, the magistrate terminated, other. Tables by court, by docket length (longer dockets have more chances to mention anyone) and by duration band. Redacted review sample: one mentioning entry from each of 200 random cases (judge names also use the referred judges 02-c found, when its `referrals_entries.rds` is there). Outputs `checks/noreferral_*.csv`; the `.rds` files stay on FarmShare.
+- **`r/referral_helpers.R`:** the name clean-up, the referral search patterns, the referral categories and the redaction, moved out of 02-c unchanged so 02-c and 02-d use the same rules. 02-c now sources it.
+- **Tested:** 02-c's test (change 117) gave the same results after the move. 02-d on 800 synthetic cases (30% with a referral, never sampled) with one planted entry each (each kind, a referral, or no mention plus "hereinafter referred to as"), dockets of 3, 30 or 120 entries, and 10% assigned to a magistrate: every planted kind and referral was flagged (overlaps only where the wording does both, e.g. a settlement conference "before Magistrate Judge"), no mention in the "none" cases, all assigned magistrates found, no planted name left in the review sample.
+
+### 119. Referral rules and redaction revised after the blind review (`r/referral_helpers.R`, 02-c, 02-d)
+- **Why** (Josh, 29 Nov 2026): a subagent coded the 500-entry review sample from 02-c blind. The rules' primary category agreed on 230 of 336 entries that make a referral. Disagreements came from:
+  - long scheduling orders ("Discovery due", "Dispositive Motions due" read as the purpose);
+  - clerk tags on single motions ("Motions referred to Magistrate Judge"), the largest group;
+  - consent notices read as whole-case referrals.
+
+  50 of 500 entries weren't about a referral. The redaction turned "settlement" into [JUDGE] in 33 entries, because a referred "Settlement Judge" put the word on the judge list. About 40 attorney names and a few party names, staff names and one address got through.
+- **Rules:**
+  - Categories are read from the **referral clause**: from the start of the sentence with the referral word to 220 characters after it.
+  - Each entry has a **level**: "motion" (a clerk's tag on a filed motion, or an order referring one motion, with the purpose taken from the motion's own name, IFP and discovery first) or "case".
+  - **at_filing** (0–1 days) is recorded.
+  - New **consent_notice** category; **whole_case** only for an actual referral of the whole case.
+  - "Excluding dispositive motions" is not dispositive; other_motion is now **nondispositive_motion**.
+  - More phrases are not referrals: "Internal deadline for referral to judge", "refer to image / standing order", fee and registration notices, "referred to the Chief Judge", "referred to the proper judge", "referred … for approval", and a cited earlier order ("re 12 … Order Referring Case").
+  - Mail receipts and returned mail are dropped.
+  - 02-c's per-case summary is the first **case-level** referral, or "(motion referrals only)" / "(only ended or consent-notice entries)" / "(no referral language)".
+- **Redaction:**
+  - Docket words (settlement, conference, master, list, ...) are never treated as names.
+  - Counsel names come from the counsel table.
+  - Filer tags like (aty,Surname, First) are removed, and so are street addresses and P.O. boxes.
+  - Review text is now up to 1,000 characters, plus the redacted referral clause.
+- **02-d:** referral-language entries in no-referral cases are classified the same way. New table `noreferral_4_referral_language.csv` gives cases with a case-level referral entry, and cases with motion-level ones only. New review sample `noreferral_review_referral_language.csv`: one referral-language entry from each of 200 random cases (possible referrals the header misses).
+- **Tested:**
+  - **02-c, on 900 synthetic cases** with every pattern above planted (motion tags, a scheduling order with a mediation referral, all-pretrial plus a consent suggestion, a real consent referral, a consent notice, a Minnesota-style initial assignment, C.D. Cal "for all further proceedings. Discovery referred", fee notice, internal deadline, mail receipt, a "Settlement Judge", counsel names, filer tags, an address):
+    - all 574 planted referral entries got the expected level and category;
+    - none of the non-referral entries was matched;
+    - no planted name, contact detail or address was left, and "settlement" was kept.
+  - **02-d's test:** all planted case- and motion-level referrals were found; no names were left.
+  - **Rescored on the 500 reviewed entries** (redacted text, so the 33 entries without "settlement" still count against it): agreement with the review on entries that make a referral went from 230 to 255 of 336. Entries the review called not a referral and that the rules still match went from 50 to 12 of 50; 5 of the 336 real referrals are no longer matched.
+
+### 120. New script: `r/02-e_referrals_by_court.R` (referrals and magistrate assignments by court)
+- **Why** (Josh, 29 Nov 2026): to see how referrals are spread across courts, after the finding that 1.4% of referred cases are assigned to a magistrate against 17.9% of the others.
+- On the OLS sample (training, ended in court), per court: cases, % referred, % assigned to a magistrate, % both, % neither, and the median duration with and without a referral. A summary of the spread is printed: quantiles across courts, courts under 10% or over 90% referred, and courts with more magistrate assignments than referrals. When 02-c's `referrals_entries.rds` is there, a second table gives each court's mix of first case-level referral purposes in 02-c's sample, blank under 30 sampled cases, plus the share made at filing. Outputs `checks/referrals_by_court.csv` and `checks/referrals_by_court_purpose.csv` (court codes and counts only).
+- **Tested** on 3,000 synthetic cases in 4 courts with planted referral rates (90%, 50%, 30%, 5%), magistrate assignments only among non-referred cases, and 50 cases not ended in court (left out):
+  - the referred shares matched the planted data exactly;
+  - the purpose table was produced from the test's 02-c output.
+
+### 121. New script: `r/10-g_check_weak_blocks.R` (why two blocks' bootstrap SEs don't match the sandwich)
+- **Why** (Josh, 2 Dec 2026): in 10-d, `diversity_residence` and `jurisdictionDiversity` all have sandwich SEs of about 1.08 and are missing in about 5% of resamples, with a bootstrap SE about 2.5 times larger. `defendant_firm_appeared` "rank 161-180" has a bootstrap SE about 2.7 times its group-clustered SE. This script checks the suspected causes.
+- Refits 10-a's model in memory (10-a's steps 1-8; none of 10-a's outputs is rewritten), then:
+  - **(1) diversity:** cross-tabs jurisdiction against the residence class; counts the cases where "jurisdiction = Diversity" and "residence is not 'not diversity'" disagree, by consolidation group and court; lists the 5 smallest eigenvalues of X'X (columns scaled to length 1) and the columns that load on each; for the weakest direction involving `diversity_residence`, counts the cases that identify it; compares exp(-groups) with the share of resamples where the block was missing.
+  - **(2) influence:** for rank 161-180, and for rank 141-160 and `jurisdictionDiversity` to compare, gives each consolidation group's influence on the coefficient (the sandwich variance is the sum of their squares): the share from the top 1, 5, 10 and 50 groups, the top groups' size and court, and the same by court. It also refits exactly without the top 1, 5 and 10 groups, gives the level's cases by court and the share before its most common judge (not named), and the mean residual by court. It then finds which of the 20 BCG "161-180" firms appear among those cases' counsel (any counsel in the case, so approximate), with each firm's top court and mean residual. Firms appear as letters; the names are only in the .rds.
+  - **(3)** cross-tabs the aliased "no defendant listed" level against `first_defendant_type`.
+- Outputs, in `checks/`: `weak_blocks_eigen.csv`, `weak_blocks_influence.csv`, `weak_blocks_by_court.csv`, `weak_blocks_firms.csv` and `weak_blocks.rds`. They contain court codes, counts and shares only; judge columns appear as `judge_group[col N]`. Batch job: 1 CPU, 32 GB.
+- **Tested** on 4,640 synthetic cases (10-a's test data). The test planted 3 cases with a residence pair and no diversity jurisdiction, and a rank 161-180 level with a +1.0 log shock in one court (one firm's cases only) and a -0.6 shock in another. Results:
+  - the script found the 3 cases, in 3 groups, as the only support of the weakest direction (exp(-3) = 5.0%);
+  - it put 56% and 43% of the court-level variance in the two shocked courts;
+  - it identified the planted firm as appearing in one court only, with a mean residual of +0.8;
+  - no judge names appeared in the outputs.
+
 ### Suggested but not made (Josh's decision)
 - **Party `raw_info` may contain addresses.** This is the text PACER shows under a party's name, and for people representing themselves it can include an address and phone number. Kept unchanged, which fits the decision above to keep contact information.
 - **Unreadable event-log rows.** `03_convert_eventlog.sh` leaves rows the CSV reader can't parse out of `eventlog.parquet` and lists them in `profiles/eventlog.rejected_lines.csv`. Kept unchanged; check that this count is small after the first real run.
