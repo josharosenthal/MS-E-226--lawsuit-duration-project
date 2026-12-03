@@ -1604,12 +1604,62 @@ This is a record of every edit to the scripts, for the project's AI-use disclosu
   - **(1) diversity:** cross-tabs jurisdiction against the residence class; counts the cases where "jurisdiction = Diversity" and "residence is not 'not diversity'" disagree, by consolidation group and court; lists the 5 smallest eigenvalues of X'X (columns scaled to length 1) and the columns that load on each; for the weakest direction involving `diversity_residence`, counts the cases that identify it; compares exp(-groups) with the share of resamples where the block was missing.
   - **(2) influence:** for rank 161-180, and for rank 141-160 and `jurisdictionDiversity` to compare, gives each consolidation group's influence on the coefficient (the sandwich variance is the sum of their squares): the share from the top 1, 5, 10 and 50 groups, the top groups' size and court, and the same by court. It also refits exactly without the top 1, 5 and 10 groups, gives the level's cases by court and the share before its most common judge (not named), and the mean residual by court. It then finds which of the 20 BCG "161-180" firms appear among those cases' counsel (any counsel in the case, so approximate), with each firm's top court and mean residual. Firms appear as letters; the names are only in the .rds.
   - **(3)** cross-tabs the aliased "no defendant listed" level against `first_defendant_type`.
-- Outputs, in `checks/`: `weak_blocks_eigen.csv`, `weak_blocks_influence.csv`, `weak_blocks_by_court.csv`, `weak_blocks_firms.csv` and `weak_blocks.rds`. They contain court codes, counts and shares only; judge columns appear as `judge_group[col N]`. Batch job: 1 CPU, 32 GB.
+- Outputs, in `checks/`: `weak_blocks_eigen.csv`, `weak_blocks_influence.csv`, `weak_blocks_by_court.csv`, `weak_blocks_firms.csv` and `weak_blocks.rds`. They contain court codes, counts and shares only; judge columns appear as `judge_group[col N]`. Batch job: 1 CPU, 32 GB. The submit line wraps the command in `bash -lc '...'`: the first two submissions (2 Dec) failed with `module: not found`, because `--wrap` runs under plain `sh`.
 - **Tested** on 4,640 synthetic cases (10-a's test data). The test planted 3 cases with a residence pair and no diversity jurisdiction, and a rank 161-180 level with a +1.0 log shock in one court (one firm's cases only) and a -0.6 shock in another. Results:
   - the script found the 3 cases, in 3 groups, as the only support of the weakest direction (exp(-3) = 5.0%);
   - it put 56% and 43% of the court-level variance in the two shocked courts;
   - it identified the planted firm as appearing in one court only, with a mean residual of +0.8;
   - no judge names appeared in the outputs.
+
+### 122. New script: `r/10-h_aipw_top20.R` (AIPW: top-20 defense firm vs a firm not on the BCG list, with judges)
+- **Why** (Josh, 2 Dec 2026): for 4(b)-(d), a doubly robust estimate of the relationship between a top-20 defense firm and duration that doesn't depend on OLS's linear form. Binary treatment, restricted control group, judges included.
+- **Cases:** training cases that ended in court whose `defendant_firm_rank` is "rank 1-20" (treated) or "not in list" (control: counsel appeared, firm not on the BCG list). "No counsel listed" is left out, because a defendant whose lawyer never appeared is partly an outcome (defaults, early dismissals). **Outcome:** log(1 + duration).
+- **Covariates fixed at filing only:**
+  - included: counts, year, month, weekday, court, nature of suit, cause, jurisdiction, arrival route, class action, IFP, diversity residence, county class, plaintiff and defendant type, plaintiff firm, .org attorney, and `judge_group` and `judge_type` (with 10-a's run 4 recode);
+  - left out because they can follow the hiring: jury demand, related case, consolidation role, TRO/PI, amicus, referral; and `defendant_pro_se`.
+- **Method:** 5-fold cross-fitting by consolidation group. Propensity and the two outcome models use cross-validated lasso (glmnet; `AIPW_ALPHA` changes alpha) or XGBoost (`xgb` argument). Propensity is clipped to [0.01, 0.99]. The script reports:
+  - ATT, ATE, and ATE on the overlap region 0.05-0.95;
+  - for comparison: Hajek IPW ATT, the raw difference, and OLS with the same covariates;
+  - SEs from influence values: plain, court-clustered (t on courts - 1 df) and group-clustered;
+  - propensity quantiles, an overlap plot, and standardized mean differences raw and after ATT weighting (judge columns anonymized).
+- **Outputs:** `models/reg/aipw_top20_<learner>_{summary,balance,overlap}.csv`, `.rds`, and `plots/aipw_top20_<learner>_propensity.png`. Batch job: 4 CPUs, 32 GB.
+- **Tested** on 4,534 synthetic cases. Treatment was planted to be likelier in one court, one nature of suit and one judge per court, all of which also lengthen cases; true effect +0.30. The raw difference was 0.59. Estimates recovered the planted effect:
+  - glmnet: AIPW ATT 0.288, ATE 0.313, OLS 0.294;
+  - XGBoost: AIPW ATT 0.315, ATE 0.270 (overlap region 0.296);
+  - balance: largest |SMD| fell from 0.47 to 0.06 after weighting;
+  - no judge names in the outputs.
+
+### 123. New script: `r/10-i_ie_regression_top20.R` (interacted-effects regression, lecture 14 slides 13-24)
+- **Why** (Josh, 2 Dec 2026): to estimate how the top-20 firm effect varies, with the course's interacted-effects (IE) regression: Y ~ W + X + W x (Z - mean Z).
+- **Same setup as 10-h:** the same cases, treatment, restricted control group and filing-time covariates, with judges as main effects (it runs 10-h's data steps).
+- **The modifiers Z, each centered at its sample mean:**
+  - nature-of-suit group (contract, real property, torts, civil rights, labor, IP, securities, consumer credit, other);
+  - diversity jurisdiction;
+  - removed from state court;
+  - class action;
+  - log(1 + plaintiffs) and log(1 + defendants);
+  - county class (urban, suburban, rural, out of state, other).
+- **Two specifications:**
+  - "filing", the seven modifiers above;
+  - "with_consolidated", which adds `is_consolidated` as a main effect and a modifier. Consolidation can come after the firm is hired (slide 7), so this one is for comparison only.
+- **Reported (court-clustered SEs with the HC1 factor; t on courts - 1 df; group-clustered too):**
+  - beta_W (the ATE at mean Z) and the implied ATT;
+  - each W x Z coefficient with its t-test, plus Bonferroni and B-H across the interactions;
+  - Wald tests of all interactions jointly and of each multi-column modifier;
+  - the CATE at each modifier level with the others at their means (counts at 1, 2, 5, 10).
+- Modifiers that don't vary among treated or controls are left out, and the script says so.
+- **Outputs:** `models/reg/ie_top20_{coefficients,wald,cate}.csv`. Batch job: 1 CPU, 32 GB.
+- **Tested** on 4,669 synthetic cases with planted W x diversity +0.40 and W x removed -0.30 (other interactions 0), and ATE at the means 0.175. Estimates:
+  - W x diversity 0.397 and W x removed -0.297, both significant after B-H;
+  - beta_W 0.171; implied ATT 0.171 (planted 0.171);
+  - CATE for diversity yes/no 0.473 / 0.076 (planted 0.480 / 0.080);
+  - the other interactions near 0; class action came out at 0.054 (raw p 0.026, not significant after B-H);
+  - the consolidation interaction about 0.
+
+### 124. New script: `r/10-h_moed_group.R` (what the big E.D. Mo. group behind "rank 161-180" is)
+- **Why** (Josh, 2 Dec 2026): 10-g found one consolidation group of 1,136 moed cases, all in `defendant_firm_appeared` "rank 161-180", carrying 25% of that coefficient's group-clustered variance; one firm on the 161-180 list appears in 1,187 of the level's cases, 97.6% in moed. Josh asked which defendant it is.
+- For the OLS sample (training, ended in court) in that court and level, finds the largest consolidation group (built as in 10-a) and prints its consolidation role, MDL flag, nature of suit, cause, jurisdiction, party types, plaintiff firm size, judge type, referral, filing dates, number of distinct judges (not named), party counts and median duration against the court's other cases. Then it prints the 5 most common first-listed defendant names. **Printed to the terminal only, nothing is saved** (an exception to the no-party-names rule that Josh asked for). `GROUP_COURT` / `GROUP_LEVEL` change the court and level.
+- **Tested** on the fake project (ilnd, "rank 1-20"), and the defendant query was checked against the fake parties table.
 
 ### Suggested but not made (Josh's decision)
 - **Party `raw_info` may contain addresses.** This is the text PACER shows under a party's name, and for people representing themselves it can include an address and phone number. Kept unchanged, which fits the decision above to keep contact information.

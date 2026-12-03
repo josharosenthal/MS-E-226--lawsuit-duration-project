@@ -32,7 +32,8 @@
 # firm names):  weak_blocks_eigen.csv, weak_blocks_influence.csv, weak_blocks_by_court.csv,
 #               weak_blocks_firms.csv; weak_blocks.rds (also holds the firm letter key)
 # Batch job: 1 CPU, 32G, under an hour (no lm(), no dense X):
-#   sbatch -c 1 --mem=32G -t 2:00:00 -o ~/reg_logs/10g_%j.log --wrap="module load r; Rscript ~/scales_setup/r/10-g_check_weak_blocks.R"
+#   sbatch -c 1 --mem=32G -t 2:00:00 -o ~/reg_logs/10g_%j.log --wrap="bash -lc 'module load r; Rscript ~/scales_setup/r/10-g_check_weak_blocks.R'"
+#   (--wrap runs under plain sh, where "module" doesn't exist; bash -l loads it)
 # =============================================================================
 
 r_dir <- path.expand(Sys.getenv("SCALES_R_DIR", "~/scales_setup/r"))
